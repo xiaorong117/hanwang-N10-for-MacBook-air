@@ -1,22 +1,25 @@
 #compdef n10 n10-shot n10-copy n10-ink n10-status
 
-local cmd="${words[1]:t}" action
-local -a commands
+local cmd="${words[1]:t}" action transport
+local -a commands ink_options
 if [[ $cmd == n10 ]]; then
   if (( CURRENT == 2 )) && [[ $PREFIX != -* ]]; then
     commands=(
+      'write:打开手写面板（可切换 Mac / Windows）'
+      'windows:单独打开 Windows 手写面板'
       'shot:截屏并保存'
       'copy:截屏并复制到剪贴板'
-      'status:查看连接状态'
-      'ink:启动 Windows 或 Mac 手写'
+      'status:查看 Wi-Fi 和 USB 连接'
       'help:查看用法'
     )
+    [[ $PREFIX == i* ]] && commands+=('ink:旧版手写命令')
+    [[ $PREFIX == m* ]] && commands+=('mac:打开手写面板，同 write')
     _describe '汉王命令' commands
     return
   fi
   action="${words[2]}"
   case "$action" in
-    shot|copy|ink|status|help)
+    write|mac|windows|shot|copy|ink|status|help)
       shift words
       (( CURRENT-- ))
       ;;
@@ -27,6 +30,25 @@ else
 fi
 
 case "$action" in
+  write|mac|windows)
+    transport="${words[2]:-wifi}"
+    ink_options=(
+      '(-h --help)'{-h,--help}'[查看用法]'
+      '--verify[显示收笔诊断信息]'
+    )
+    if [[ $transport == wifi || $transport == -* ]]; then
+      ink_options+=('--pair[重新配对无线调试]')
+    fi
+    if [[ $action != windows ]]; then
+      ink_options+=('--permissions[检查 Mac 辅助功能权限]' '1:连接方式:(wifi usb)')
+    else
+      if [[ $transport == bluetooth || $transport == bt ]]; then
+        ink_options+=('--setup[重新配置蓝牙组件]')
+      fi
+      ink_options+=('1:连接方式:(wifi usb bluetooth)')
+    fi
+    _arguments "${ink_options[@]}"
+    ;;
   shot|copy)
     _arguments \
       '(-h --help)'{-h,--help}'[查看用法]' \
@@ -39,7 +61,10 @@ case "$action" in
       '(-h --help)'{-h,--help}'[查看用法]' \
       '1:连接方式:(wifi usb bt mac)'
     ;;
-  status|help)
-    return 0
+  status)
+    _arguments '(-h --help)'{-h,--help}'[查看用法]'
+    ;;
+  help)
+    _arguments '1:命令:(write windows shot copy status)'
     ;;
 esac

@@ -60,14 +60,14 @@ namespace HanvonInk {
       return new Rectangle(b.X+(b.Width-w)/2,b.Y+(b.Height-h)/2,w,h);
     }
 
-    public static void Run(string host,int port,string token,bool verify) {
+    public static void Run(string host,int port,string token,bool verify,bool automatic=false) {
       Exception error=null;
       Thread ui=new Thread(delegate() {
         try {
           SetProcessDpiAwarenessContext(PerMonitorV2);
           SetThreadDpiAwarenessContext(PerMonitorV2);
           Application.EnableVisualStyles();
-          using (Panel panel=new Panel(host,port,token,verify)) Application.Run(panel);
+          using (Panel panel=new Panel(host,port,token,verify,automatic)) Application.Run(panel);
         } catch(Exception e) { error=e; }
       });
       ui.SetApartmentState(ApartmentState.STA);
@@ -103,18 +103,21 @@ namespace HanvonInk {
       Thread worker;
       System.Windows.Forms.Timer capture;
       int wait;
-      bool first;
+      bool first, restoreAfterCapture;
       readonly string host,token;
       readonly int port;
-      readonly bool verify;
+      readonly bool verify, automatic;
       IntPtr lastWin=IntPtr.Zero, verifiedHwnd;
       bool allowed;
 
-      public Panel(string host,int port,string token,bool verify) {
-        this.host=host; this.port=port; this.token=token; this.verify=verify;
-        Text="汉王 N10 → PowerPoint"; AutoScaleMode=AutoScaleMode.Font;
+      protected override bool ShowWithoutActivation { get { return automatic; } }
+
+      public Panel(string host,int port,string token,bool verify,bool automatic) {
+        this.host=host; this.port=port; this.token=token; this.verify=verify; this.automatic=automatic;
+        Text="汉王 N10 → Windows 手写"; AutoScaleMode=AutoScaleMode.Font;
         StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(500,344); FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
+        if(automatic) WindowState=FormWindowState.Minimized;
         desktop=ScreenBounds(); area=DefaultArea(); LoadSettings();
         var blurb=new Label { Left=15,Top=15,Width=470,Height=47,
           Text="默认：汉王顺时针横放（原来的顶边朝右），四角对应。\r\n编辑时，用两个定位键对准幻灯片、文档或画布。" };
@@ -157,7 +160,7 @@ namespace HanvonInk {
         }
         capture=new System.Windows.Forms.Timer { Interval=1000 };
         capture.Tick+=(s,e)=> {
-          if(--wait>0) { status.Text="把鼠标移到幻灯片角点，剩余 "+wait+" 秒"; return; }
+          if(--wait>0) { status.Text="把鼠标移到书写区域的角点，剩余 "+wait+" 秒"; return; }
           capture.Stop(); CaptureCorner(first);
         };
         Shown+=(s,e)=> {
@@ -266,9 +269,10 @@ namespace HanvonInk {
         return preferred!=IntPtr.Zero && SetForegroundWindow(preferred);
       }
       void StartCapture(bool p) {
+        restoreAfterCapture=automatic && (enabled || restoreAfterCapture);
         if(enabled) Toggle();
         first=p; wait=3;
-        status.Text="把鼠标移到幻灯片角点，剩余 3 秒"; capture.Start();
+        status.Text="把鼠标移到书写区域的角点，剩余 3 秒"; capture.Start();
       }
       void CaptureCorner(bool left) {
         Point cursor=Cursor.Position;
@@ -276,15 +280,22 @@ namespace HanvonInk {
           if(left) { corner=cursor; status.Text="已定位左上角，请定位右下角。"; }
           else if(corner.HasValue && cursor.X-corner.Value.X>=80 && cursor.Y-corner.Value.Y>=60) {
             area=Rectangle.FromLTRB(corner.Value.X,corner.Value.Y,cursor.X+1,cursor.Y+1);
-            status.Text="已定位。点「启用手写」，切回目标应用。";
+            status.Text=restoreAfterCapture?"已定位。回到目标应用即可下笔。":"已定位。点「启用手写」，切回目标应用。";
           } else status.Text="请先设左上角，再设右下角。";
         }
         ShowArea(); SaveSettings();
+        if(restoreAfterCapture && toggle.Enabled && !closing) {
+          enabled=true; toggle.Text="暂停手写（Ctrl + Shift + F10）";
+        }
+        restoreAfterCapture=false;
       }
       protected override void WndProc(ref Message msg) {
         if(msg.Msg==0x312) {
           int i=msg.WParam.ToInt32();
-          if(i==1||i==2) { if(enabled) Toggle(); CaptureCorner(i==1); }
+          if(i==1||i==2) {
+            restoreAfterCapture=automatic && enabled;
+            if(enabled) Toggle(); CaptureCorner(i==1);
+          }
           if(i==3) Toggle();
         }
         base.WndProc(ref msg);
@@ -425,11 +436,20 @@ namespace HanvonInk {
             c.NoDelay=true;
             c.Connect(host,port);
             NetworkStream net=c.GetStream();
+            // Create the Windows pen while the panel opens, before the first physical stroke.
+            if(closing) return;
+            device=CreateSyntheticPointerDevice(3,1,3);
+            if(device==IntPtr.Zero) throw new InvalidOperationException("Windows 不能建立虚拟画笔。");
+            enabled=automatic;
             byte[] hello=Encoding.ASCII.GetBytes(token+"\n");
             net.Write(hello,0,hello.Length);
-            // Create the Windows pen while the panel opens, before the first physical stroke.
-            if(!closing) device=CreateSyntheticPointerDevice(3,1,3);
-            Note(delegate {toggle.Enabled=true; status.Text="汉王已连接，手写暂未启用。";});
+            Note(delegate {
+              toggle.Enabled=true;
+              if(automatic) {
+                toggle.Text="暂停手写（Ctrl + Shift + F10）";
+                status.Text="已从 Mac 启用。请在目标应用中选好画笔。";
+              } else status.Text="汉王已连接，手写暂未启用。";
+            });
             byte[] frame=new byte[7];
             while(!closing) {
               int i=0;
@@ -504,7 +524,10 @@ namespace HanvonInk {
           if(touching) Send(last,Up|Range,0,erase);
           if(inRange && device!=IntPtr.Zero) Send(last,MoveFlag,0,erase);
           DropDevice();
-          Note(delegate {if(enabled) Toggle(); toggle.Enabled=false; status.Text="汉王连接已断开。请关闭后，从 Mac 重新启动。";});
+          Note(delegate {
+            if(automatic) { Close(); return; }
+            if(enabled) Toggle(); toggle.Enabled=false; status.Text="汉王连接已断开。请关闭后，从 Mac 重新启动。";
+          });
         }
       }
     }

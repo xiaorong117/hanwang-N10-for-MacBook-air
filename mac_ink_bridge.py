@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Feed a paired N10 pen to the independent macOS user interface."""
+"""Feed one N10 input stream to the destination selected on the Mac panel."""
 import fcntl
 import os
 from pathlib import Path
@@ -12,9 +12,103 @@ import tempfile
 import threading
 import time
 
-from bridge import find_n10, read_pen
+from bridge import find_n10, read_pen, windows_session
 
 APP=Path(__file__).parent/"Mac原生组件"/"汉王 Mac 手写.app"
+
+
+class PenRoute:
+    # Panel commands: (M or W, request ID). Status frames use bit 7, which pen reports never set.
+    def __init__(self, mac, report):
+        self.mac = mac
+        self.report = report
+        self.lock = threading.Lock()
+        self.cancel = None
+        self.guest = None
+        self.touching = False
+        self.skip_contact = False
+
+    def close(self):
+        with self.lock:
+            self.stop_windows()
+
+    def stop_windows(self):
+        if self.cancel is not None:
+            self.cancel.set()
+        if self.guest is not None:
+            try: self.guest.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+        self.cancel = self.guest = None
+
+    def select(self, destination, request):
+        with self.lock:
+            self.stop_windows()
+            self.skip_contact = self.touching
+            if destination == b"W":
+                self.cancel = threading.Event()
+                threading.Thread(target=self.run_windows, args=(self.cancel, request), daemon=True).start()
+
+    def status(self, request, code):
+        try: self.mac.sendall(bytes((request, 0, 0, 0, 0, 0, 0x80 | code)))
+        except OSError: pass
+
+    def run_windows(self, cancel, request):
+        ready = False
+        try:
+            with windows_session(self.report, automatic=True, cancel=cancel) as guest:
+                guest.settimeout(.35)
+                with self.lock:
+                    if cancel.is_set(): return
+                    self.guest = guest
+                    self.skip_contact = self.touching
+                    ready = True
+                    self.status(request, 1)
+                print("Parallels Windows 手写已启用", flush=True)
+                while not cancel.is_set():
+                    try:
+                        if not guest.recv(1): break
+                    except socket.timeout: continue
+        except (OSError, sp.SubprocessError, RuntimeError) as error:
+            if not cancel.is_set(): print(f"Windows 手写：{error}", file=sys.stderr, flush=True)
+        finally:
+            with self.lock:
+                if self.cancel is cancel:
+                    self.guest = None
+                    self.status(request, 3 if ready else 2)
+
+    def monitor(self, proc):
+        data = bytearray()
+        try:
+            while True:
+                try: packet = self.mac.recv(1024)
+                except socket.timeout: continue
+                if not packet: break
+                data.extend(packet)
+                end = len(data) // 2 * 2
+                for i in range(0, end, 2):
+                    command = bytes(data[i:i+1])
+                    if command in (b"M", b"W"):
+                        self.select(command, data[i+1])
+                del data[:end]
+        except OSError: pass
+        finally:
+            self.close()
+            if proc.poll() is None: proc.terminate()
+
+    def sendall(self, frame):
+        with self.lock:
+            self.touching = bool(frame[6] & 2)
+            if self.skip_contact and self.touching:
+                return
+            self.skip_contact = False
+            if self.cancel is None:
+                self.mac.sendall(frame)
+            elif self.guest is not None:
+                try: self.guest.sendall(frame)
+                except OSError:
+                    try: self.guest.shutdown(socket.SHUT_RDWR)
+                    except OSError: pass
+                    self.guest = None
 
 
 def launch():
@@ -37,7 +131,7 @@ def launch():
             except socket.timeout: continue
             client.settimeout(2)
             try:
-                with client.makefile("rb") as stream:
+                with client.makefile("rb", buffering=0) as stream:
                     accepted=stream.readline(64).strip()==secret.encode()
             except OSError:
                 accepted=False
@@ -47,21 +141,19 @@ def launch():
             raise RuntimeError("Mac 手写面板未连上。请关闭面板后再启动。")
         listener.close()
         with client:
-            client.settimeout(None)
+            client.settimeout(.5)
             client.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
             proc=sp.Popen(path,stdout=sp.PIPE,text=True,bufsize=1)
-            def end_on_close():
-                try: client.recv(1)
-                except OSError: pass
-                if proc.poll() is None: proc.terminate()
-            threading.Thread(target=end_on_close,daemon=True).start()
-            print("汉王已连上 Mac 手写面板。首次使用，请允许「辅助功能」。",flush=True)
+            route = PenRoute(client, "--verify" in sys.argv)
+            threading.Thread(target=route.monitor,args=(proc,),daemon=True).start()
+            print("汉王已连上手写面板。可在面板里选择 Mac 应用或 Parallels Windows。",flush=True)
             try:
-                read_pen(proc,client,"--verify" in sys.argv,wireless=not usb)
+                read_pen(proc,route,route.report,wireless=not usb)
             except (BrokenPipeError,ConnectionResetError,RuntimeError) as err:
                 if proc.poll() is None or proc.returncode!=-signal.SIGTERM:
                     raise err
             finally:
+                route.close()
                 if proc.poll() is None: proc.terminate()
                 try: proc.wait(timeout=2)
                 except sp.TimeoutExpired: proc.kill()

@@ -2,13 +2,7 @@
 
 把汉王 N10 mini 的笔尖和笔尾输入传到 MacBook。可以在原生 macOS 应用里手写，也可以给 Parallels 里的 Windows Office 写批注。另带 Wi-Fi 截屏命令。
 
-| 用途 | 启动命令 | 说明 |
-| --- | --- | --- |
-| Mac 原生手写 | `./Mac终端脚本/n10 ink mac` | Wi-Fi 下的 Mac Word，包括放在副屏时 |
-| Parallels 里的 Windows 手写 | `./Mac终端脚本/n10 ink wifi` | Windows PowerPoint 和 Word |
-| Wi-Fi 截屏 | `./Mac终端脚本/n10 shot --show` | 保存到桌面并在 Finder 中指向新文件 |
-
-Mac 版默认用鼠标画笔模式。压感和笔尾需要目标应用支持实验数位笔模式。Windows 模式也可使用 `usb` 或实验性的 `bt`；蓝牙在连续书写时延迟较明显。
+平时用 `n10 write` 打开 Mac 上的手写面板，再选择「Mac 应用」或「Parallels Windows」。汉王默认通过 Wi-Fi 连到 Mac。所有连接方式和参数见[终端命令](终端命令.md)。
 
 ## 安装和启动
 
@@ -27,12 +21,12 @@ cd ~/Desktop
 git clone https://github.com/xiaorong117/hanwang-N10-for-MacBook-air.git
 cd hanwang-N10-for-MacBook-air
 ./build-mac.sh
-./Mac终端脚本/n10 ink mac
+./Mac终端脚本/n10 write
 ```
 
-让汉王和 Mac 连到同一 Wi-Fi，在汉王「开发者选项 → 无线调试」中按提示配对。首次启动 Mac 应用时，在「系统设置 → 隐私与安全性 → 辅助功能」中允许「汉王 Mac 手写」。然后在 Word「绘图」中选一支笔，在手写面板点击「启用 Mac 手写」。若 Word 在另一块屏幕，用面板的两个定位按钮框选 Word 白页。
+让汉王和 Mac 连到同一 Wi-Fi，在汉王「开发者选项 → 无线调试」中按提示配对。要写到 Mac Word，首次使用时在「系统设置 → 隐私与安全性 → 辅助功能」中允许「汉王 Mac 手写」。在面板里选「Mac 应用」，回到 Word「绘图」里选好笔即可。若 Word 在另一块屏幕，用面板的两个定位按钮框选 Word 白页。
 
-Windows 版无需构建 Mac 应用；使用对应的 `n10 ink` 命令或 `.command` 启动器。可用空白 PPT 或 Word 文档试笔。
+要写到 Windows Word 或 PowerPoint，先让 Parallels 的 `Windows 11` 虚拟机保持运行且已登录，再从面板选「Parallels Windows」。也可以用 `./Mac终端脚本/n10 windows` 单独启动 Windows 手写面板。[双击启动](双击启动) 文件夹里有 Wi-Fi 和 USB 的手写面板启动器。
 
 ## 在任意目录运行 `n10`
 
@@ -58,4 +52,4 @@ compinit
 
 仅 Windows 蓝牙模式需要这些组件。安装 JDK 17 或更高版本、Android SDK Platform 30 和 Build Tools 36.0.0 后运行 `./build-bluetooth.sh`。构建脚本会生成 Mac 蓝牙程序、汉王端 APK 和取笔组件。首次配置仍需要通过 USB 或 Wi-Fi 的 ADB 连接汉王。
 
-详见[使用说明](使用说明.md)，包括 Wi-Fi 配对、屏幕定位、笔尖灵敏度、橡皮擦和截屏参数。
+屏幕定位、笔尖灵敏度和橡皮擦见[使用说明](使用说明.md)。

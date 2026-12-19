@@ -51,7 +51,7 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
 @property(nonatomic,strong) InkProbe *probeCanvas;
 @property(nonatomic,strong) NSTextField *status;
 @property(nonatomic,strong) NSTextField *bounds;
-@property(nonatomic,strong) NSButton *enable;
+@property(nonatomic,strong) NSSegmentedControl *destination;
 @property(nonatomic,strong) NSPopUpButton *direction;
 @property(nonatomic,strong) NSButton *preserve;
 @property(nonatomic,strong) NSButton *tablet;
@@ -67,6 +67,9 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
 @property(nonatomic) CGPoint lt;
 @property(nonatomic) BOOL hasLT;
 @property(nonatomic) BOOL enabled;
+@property(nonatomic) NSInteger mode;
+@property(nonatomic) NSInteger lastMode;
+@property(nonatomic) uint8_t request;
 @property(nonatomic) BOOL contact;
 @property(nonatomic) BOOL proximity;
 @property(nonatomic) BOOL eraser;
@@ -79,6 +82,7 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
 @implementation PenPanel
 -(void)applicationDidFinishLaunching:(NSNotification *)note {
     self.fd=-1;
+    self.lastMode=1;
     self.eventSource=CGEventSourceCreate(kCGEventSourceStatePrivate);
     self.area=CGDisplayBounds(CGMainDisplayID());
     NSArray *rect=[NSUserDefaults.standardUserDefaults arrayForKey:@"writingArea"];
@@ -93,10 +97,10 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
     }
     self.queue=[NSMutableData data];
 
-    self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,500,304)
+    self.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,500,344)
       styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskMiniaturizable
       backing:NSBackingStoreBuffered defer:NO];
-    self.window.title=@"汉王 N10 → Mac 应用";
+    self.window.title=@"汉王 N10 手写";
     self.window.delegate=self;
     self.window.releasedWhenClosed=NO;
     [self.window center];
@@ -111,8 +115,11 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
       [body.topAnchor constraintEqualToAnchor:self.window.contentView.topAnchor],
       [body.trailingAnchor constraintEqualToAnchor:self.window.contentView.trailingAnchor]
     ]];
-    [body addArrangedSubview:label(@"在要写字的 Mac 应用中选笔或画笔。启用后可以切到该应用。")];
-    [body addArrangedSubview:label(@"默认映射主显示器；可把鼠标移到画布两个角来定位。")];
+    self.destination=[NSSegmentedControl segmentedControlWithLabels:@[@"暂停",@"Mac 应用",@"Parallels Windows"]
+      trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(selectDestination:)];
+    self.destination.selectedSegment=0; self.destination.enabled=NO;
+    [body addArrangedSubview:[NSStackView stackViewWithViews:@[label(@"写到："),self.destination]]];
+    [body addArrangedSubview:label(@"在目标应用中先选好画笔。下方定位只用于 Mac 应用。")];
     NSStackView *corners=[NSStackView stackViewWithViews:@[
       btn(@"定位左上角（3 秒）",self,@selector(cornerA:)),
       btn(@"定位右下角（3 秒）",self,@selector(cornerB:)),
@@ -132,10 +139,9 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
     self.tablet.state=[NSUserDefaults.standardUserDefaults boolForKey:@"tabletMode"];
     [body addArrangedSubview:self.tablet];
     self.bounds=label(@""); [body addArrangedSubview:self.bounds]; [self showArea];
-    self.enable=btn(@"启用 Mac 手写",self,@selector(toggle:)); self.enable.enabled=NO;
     [body addArrangedSubview:[NSStackView stackViewWithViews:@[
-      self.enable,btn(@"检查辅助功能权限",self,@selector(permission:)),
-      btn(@"试笔区",self,@selector(openProbe:))
+      btn(@"检查 Mac 辅助功能权限",self,@selector(permission:)),
+      btn(@"Mac 试笔区",self,@selector(openProbe:))
     ]]];
     self.status=label(@"正在连接汉王…"); [body addArrangedSubview:self.status];
 
@@ -145,7 +151,7 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
     for(NSArray *item in @[
       @[@"打开手写面板",NSStringFromSelector(@selector(showPanel:))],
       @[@"启用／暂停手写",NSStringFromSelector(@selector(toggle:))],
-      @[@"退出 Mac 手写",NSStringFromSelector(@selector(quit:))]
+      @[@"退出汉王手写",NSStringFromSelector(@selector(quit:))]
     ]) {
       NSMenuItem *entry=[[NSMenuItem alloc] initWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:@""];
       entry.target=self; [menu addItem:entry];
@@ -182,8 +188,8 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
     dispatch_source_set_event_handler(self.socketReader,^{[panel readPipe];});
     dispatch_source_set_cancel_handler(self.socketReader,^{close(fd);});
     dispatch_resume(self.socketReader);
-    self.enable.enabled=YES;
-    self.status.stringValue=AXIsProcessTrusted()?@"汉王已连接。选择目标画布后即可启用。":@"汉王已连接。首次使用，请开启 Mac 辅助功能权限。";
+    self.destination.enabled=YES;
+    self.status.stringValue=@"汉王已连接。请选择要写到哪个系统。";
     if(self.askOnLaunch && !AXIsProcessTrusted()) [self permission:nil];
 }
 -(void)readPipe {
@@ -191,15 +197,19 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
     ssize_t n=read(self.fd,bytes,sizeof(bytes));
     if(n<=0) {
       if(n<0 && errno==EINTR)return;
-      [self releasePen]; self.enabled=NO;self.enable.enabled=NO;
-      self.enable.title=@"启用 Mac 手写";
-      self.status.stringValue=@"已断开。请退出面板后重新运行 n10 ink mac。";
+      [self releasePen]; self.enabled=NO; self.mode=0;
+      self.destination.enabled=NO; self.destination.selectedSegment=0;
+      self.status.stringValue=@"已断开。请退出手写面板，再运行 n10 write。";
       dispatch_source_cancel(self.socketReader);self.socketReader=nil; self.fd=-1;
       return;
     }
     [self.queue appendBytes:bytes length:(NSUInteger)n];
     const uint8_t *p=self.queue.bytes; NSUInteger end=self.queue.length/7*7;
     for(NSUInteger i=0;i<end;i+=7) {
+        if(p[i+6]&0x80) {
+          [self windowsStatus:p[i+6]&0x7f request:p[i]];
+          continue;
+        }
         [self sampleX:p[i]|(p[i+1]<<8) y:p[i+2]|(p[i+3]<<8) pressure:p[i+4]|(p[i+5]<<8) flags:p[i+6]];
     }
     if(end) [self.queue replaceBytesInRange:NSMakeRange(0,end) withBytes:NULL length:0];
@@ -224,17 +234,45 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
     if([self trusted:YES])self.status.stringValue=@"Mac 辅助功能权限已开启。";
     else [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]];
 }
--(void)toggle:(id)sender {
-    if(!self.enable.enabled || (!self.enabled && ![self trusted:YES]))return;
-    if(self.enabled){ [self pause]; return; }
-    self.enabled=YES;
-    self.enable.title=@"暂停 Mac 手写";
-    self.status.stringValue=@"已启用。「N10」菜单可以暂停。";
-    if(!self.probe.isKeyWindow) [NSApp hide:nil];
+-(BOOL)routeToWindows:(BOOL)windows {
+    if(self.fd<0)return NO;
+    uint8_t bytes[]={windows?'W':'M',++self.request};
+    return write(self.fd,bytes,sizeof(bytes))==(ssize_t)sizeof(bytes);
+}
+-(void)windowsStatus:(int)status request:(uint8_t)request {
+    if(self.mode!=2 || request!=self.request)return;
+    if(status==1) {
+      self.status.stringValue=@"Windows 手写已启用。切到 Windows 应用下笔。";
+    } else {
+      [self pause];
+      self.status.stringValue=status==2 ? @"未连上 Windows。检查虚拟机已运行并登录，再选一次。" :
+        @"Windows 手写已断开。可重新选择 Windows。";
+      [self showPanel:nil];
+    }
+}
+-(void)selectDestination:(id)sender { [self activateMode:self.destination.selectedSegment]; }
+-(void)toggle:(id)sender { [self activateMode:self.mode==0?self.lastMode:0]; }
+-(void)activateMode:(NSInteger)mode {
+    if(!self.destination.enabled || mode==self.mode)return;
+    if(mode==0) { [self pause]; return; }
+    if(mode==1 && ![self trusted:YES]) { self.destination.selectedSegment=self.mode; return; }
+    if(mode==2 && self.probe) [self.probe close];
+    [self releasePen]; self.enabled=NO; self.blocked=NO;
+    if(![self routeToWindows:mode==2]) {
+      self.mode=0; self.destination.selectedSegment=0;
+      self.status.stringValue=@"连接已断开，请重新启动手写。";
+      return;
+    }
+    self.mode=self.lastMode=mode; self.destination.selectedSegment=mode;
+    self.enabled=mode==1;
+    self.status.stringValue=mode==1?@"Mac 手写已启用。「N10」菜单可以暂停。":@"正在连接 Parallels Windows…";
+    if(mode==1 && !self.probe.isKeyWindow) [NSApp hide:nil];
 }
 -(void)pause {
     [self releasePen]; self.enabled=NO;
-    self.enable.title=@"启用 Mac 手写"; self.status.stringValue=@"Mac 手写已暂停。";
+    if(self.mode!=0) [self routeToWindows:NO];
+    self.mode=0; self.destination.selectedSegment=0;
+    self.status.stringValue=@"手写已暂停。";
 }
 -(void)reset:(id)sender {
     [self pause]; self.area=CGDisplayBounds(CGMainDisplayID());self.hasLT=NO;[self showArea];
@@ -279,6 +317,7 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
                        area.origin.y+round(clamp(v)*(area.size.height-1)));
 }
 -(void)sampleX:(int)x y:(int)y pressure:(int)raw flags:(int)flags {
+    if(!self.enabled)return;
     NSRunningApplication *front=NSWorkspace.sharedWorkspace.frontmostApplication;
     NSString *bundle=front.bundleIdentifier;
     BOOL probe=self.probe.isKeyWindow && front.processIdentifier==getpid();
@@ -361,7 +400,7 @@ static CGFloat clamp(CGFloat value) { return MIN(1,MAX(0,value)); }
     NSRect ns=[self.probe convertRectToScreen:self.probeCanvas.frame];
     CGFloat screenTop=NSMaxY(NSScreen.screens.firstObject.frame);
     self.area=CGRectMake(NSMinX(ns),screenTop-NSMaxY(ns),NSWidth(ns),NSHeight(ns));
-    self.enabled=YES;self.enable.title=@"暂停 Mac 手写";
+    self.mode=self.lastMode=1; self.destination.selectedSegment=1; self.enabled=YES;
 }
 -(void)windowWillClose:(NSNotification *)note {
     if(note.object==self.probe) { [self pause];self.area=self.oldArea;self.probe=nil;self.probeCanvas=nil; [self showArea]; }

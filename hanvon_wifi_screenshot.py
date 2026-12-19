@@ -67,7 +67,7 @@ end run"""
         raise RuntimeError(f"PNG 已保存，但没有复制到剪贴板：{file}")
 
 def main():
-    parser = argparse.ArgumentParser(description="经 Wi-Fi 截取汉王 N10 当前画面。")
+    parser = argparse.ArgumentParser(prog="n10 shot", description="经 Wi-Fi 截取汉王 N10 当前画面。")
     parser.add_argument("--dir", type=Path, default=DEFAULT_DIR,
                         help="保存目录，默认是 Mac 桌面上的「汉王截屏」")
     parser.add_argument("--show", action="store_true", help="截屏后在 Finder 中指出保存的位置")

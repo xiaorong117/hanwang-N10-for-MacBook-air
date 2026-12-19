@@ -1,9 +1,82 @@
 #!/bin/zsh
 scripts="${0:A:h}"
+
+usage() {
+  cat <<'HELP'
+汉王 N10 mini · 终端命令
+
+手写面板（面板里切换 Mac 应用 / Parallels Windows）
+  n10 write               通过 Wi-Fi 启动手写面板（默认）
+  n10 write usb           通过 USB 数据线启动手写面板
+
+单独打开 Parallels 里的 Windows 手写面板
+  n10 windows             通过 Wi-Fi 连接（默认）
+  n10 windows usb         通过 USB 数据线连接
+  n10 windows bluetooth   通过蓝牙连接（实验功能）
+
+截屏和连接状态
+  n10 shot                通过 Wi-Fi 截屏，保存到桌面「汉王截屏」
+  n10 shot --show         截屏后在 Finder 中指向新文件
+  n10 copy                截屏并复制到 Mac 剪贴板
+  n10 status              查看 Wi-Fi 和 USB 调试连接
+
+输入 n10 后加空格，再按 Tab 查看补全。各命令可加 --help。
+直接运行 n10 仍可截屏；旧的 n10 ink 命令仍可用。
+HELP
+}
+
+handwriting_usage() {
+  if [[ $1 == mac ]]; then
+    printf '用法：n10 write [wifi|usb] [选项]\n手写面板可切换 Mac 应用和 Parallels Windows，默认 Wi-Fi。\n'
+    printf '  --pair          重新配对无线调试（Wi-Fi）\n'
+    printf '  --permissions   启动时检查辅助功能权限\n'
+  else
+    printf '用法：n10 windows [wifi|usb|bluetooth] [选项]\nParallels 里的 Windows 手写，默认 Wi-Fi。\n'
+    printf '  --pair          重新配对无线调试（Wi-Fi）\n'
+    printf '  --setup         重新配置汉王端的蓝牙组件（蓝牙）\n'
+  fi
+  printf '  --verify        在终端显示收笔诊断信息\n'
+}
+
+handwriting() {
+  local command=$1 platform=$1 transport=wifi opt
+  shift
+  [[ $platform == write ]] && platform=mac
+  if [[ -n ${1:-} && $1 != -* ]]; then
+    transport=$1
+    shift
+  fi
+  [[ $transport == bt ]] && transport=bluetooth
+  for opt in "$@"; do
+    if [[ $opt == -h || $opt == --help ]]; then
+      handwriting_usage "$platform"
+      return 0
+    fi
+  done
+  case "$platform:$transport" in
+    mac:wifi|mac:usb|windows:wifi|windows:usb|windows:bluetooth) ;;
+    *) printf '不支持的连接方式：%s。试试 n10 %s --help。\n' "$transport" "$command" >&2; return 2 ;;
+  esac
+  for opt in "$@"; do
+    case "$platform:$transport:$opt" in
+      *:--verify|*:wifi:--pair|mac:*:--permissions|windows:bluetooth:--setup) ;;
+      *) printf '当前模式不支持选项 %s。试试 n10 %s --help。\n' "$opt" "$command" >&2; return 2 ;;
+    esac
+  done
+  case "$platform:$transport" in
+    mac:wifi) exec "$scripts/n10-ink" mac "$@" ;;
+    mac:usb)  exec "$scripts/n10-ink" mac --usb "$@" ;;
+    windows:*) exec "$scripts/n10-ink" "$transport" "$@" ;;
+  esac
+}
+
 case "${1:-}" in
   ""|shot)
     if (( $# )); then shift; fi
     exec "$scripts/n10-shot" "$@"
+    ;;
+  write|mac|windows)
+    handwriting "$@"
     ;;
   copy|status|ink)
     action="$1"
@@ -11,14 +84,10 @@ case "${1:-}" in
     exec "$scripts/n10-$action" "$@"
     ;;
   help|-h|--help)
-    cat <<'HELP'
-n10 [命令] [选项]
-  n10                  用 Wi-Fi 截屏，保存到桌面「汉王截屏」
-  n10 shot --show      截屏并在 Finder 中指向新文件
-  n10 copy             截屏并复制到 Mac 剪贴板
-  n10 status           查看汉王的 Wi-Fi 和 USB 连接
-  n10 ink [wifi|usb|bt|mac] 启动 Windows 或 Mac 手写
-HELP
+    if [[ ${1:-} == help && $# == 2 ]]; then
+      exec "$scripts/n10" "$2" --help
+    fi
+    usage
     ;;
   --dir|--dir=*|--show|--clipboard)
     exec "$scripts/n10-shot" "$@"

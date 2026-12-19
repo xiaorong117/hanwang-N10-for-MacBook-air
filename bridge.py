@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read only the N10 pen input and forward its reports to the local Windows VM."""
 import base64
+from contextlib import contextmanager
 import fcntl
 import os
 from pathlib import Path
@@ -49,18 +50,19 @@ def windows_source():
     path = r"\\Mac\Home\Desktop" + "\\" + "\\".join((*relative.parts, "Receiver.cs"))
     return "'" + path.replace("'", "''") + "'"
 
-def windows(host, port, token, test=False):
+def windows(host, port, token, test=False, automatic=False):
     code = r"""
 $ErrorActionPreference = 'Stop'
 try {
     $ProgressPreference = 'SilentlyContinue'
     Add-Type -TypeDefinition (Get-Content -Raw -Encoding UTF8 __SOURCE__) -ReferencedAssemblies System.Windows.Forms,System.Drawing
-    [HanvonInk.Receiver]::Run('__HOST__', __PORT__, '__TOKEN__', __TEST__)
+    [HanvonInk.Receiver]::Run('__HOST__', __PORT__, '__TOKEN__', __TEST__, __AUTO__)
 } catch {
     Write-Error $_
 }
 """
     code = code.replace("__SOURCE__",windows_source()).replace("__HOST__",host).replace("__PORT__",str(port)).replace("__TOKEN__",token).replace("__TEST__", "$true" if test else "$false")
+    code = code.replace("__AUTO__", "$true" if automatic else "$false")
     return sp.Popen([PRL,"exec",VM,"--current-user","powershell.exe","-NoProfile","-WindowStyle","Hidden","-EncodedCommand",base64.b64encode(code.encode("utf-16le")).decode()])
 
 def network():
@@ -144,23 +146,23 @@ def read_bluetooth(proc,client,report=False):
                 last=flags
                 del pending[:7]
 
-def main():
-    report = "--verify" in sys.argv
-    bluetooth = "--bluetooth" in sys.argv
-    wireless = "--wifi" in sys.argv
-    path = None if bluetooth else find_n10(wireless)
+@contextmanager
+def windows_session(report=False, automatic=False, cancel=None):
+    def cancelled():
+        return cancel is not None and cancel.is_set()
+
     host, guest = network()
     token = secrets.token_hex(16)
+    if cancelled():
+        raise RuntimeError("已取消 Windows 手写。")
     with socket.socket() as listener:
         listener.bind((host,0))
         listener.listen(3)
-        listener.settimeout(1)
-        app = windows(host,listener.getsockname()[1],token,report)
-        process = None
+        listener.settimeout(.25)
+        app = windows(host,listener.getsockname()[1],token,report,automatic)
         try:
-            print("正在打开 Windows 里的「汉王手写」控制面板…",flush=True)
             until = time.monotonic()+35
-            while time.monotonic() < until:
+            while time.monotonic() < until and not cancelled():
                 if app.poll() is not None:
                     raise RuntimeError("Windows 接收器已退出。")
                 try:
@@ -180,44 +182,51 @@ def main():
                     break
                 client.close()
             else:
+                if cancelled():
+                    raise RuntimeError("已取消 Windows 手写。")
                 raise RuntimeError("Windows 接收器连接超时。")
             with client:
                 listener.close()
+                client.settimeout(None)
                 client.setsockopt(socket.IPPROTO_TCP,socket.TCP_NODELAY,1)
-                if bluetooth:
-                    from hanvon_bluetooth import start
-                    print("正在连接汉王蓝牙手写…",flush=True)
-                    process = start(ADB,force_setup="--setup" in sys.argv)
-                else:
-                    process = sp.Popen(path,stdout=sp.PIPE,text=True,bufsize=1)
-                link = "蓝牙" if bluetooth else ("Wi-Fi" if wireless else "USB")
-                print(f"汉王 {link} 已就绪。请在 Windows 控制面板启用后，到目标应用选择绘图工具。",flush=True)
-                import threading
-                def monitor():
-                    # No data is sent back after the handshake. EOF means the panel closed.
-                    try:
-                        client.settimeout(None)
-                        client.recv(1)
-                    except OSError:
-                        pass
-                    if process.poll() is None:
-                        process.terminate()
-                threading.Thread(target=monitor,daemon=True).start()
-                try:
-                    if bluetooth:
-                        read_bluetooth(process,client,report)
-                    else:
-                        read_pen(process,client,report,wireless)
-                except (BrokenPipeError, ConnectionResetError, RuntimeError) as err:
-                    if process.poll() is None or process.returncode not in (-signal.SIGTERM,):
-                        raise err
+                yield client
         finally:
-            if process and process.poll() is None:
-                process.terminate()
             try:
-                app.wait(timeout=2)
+                app.wait(timeout=.5 if cancelled() else 2)
             except sp.TimeoutExpired:
                 app.terminate()
+
+def main():
+    report = "--verify" in sys.argv
+    bluetooth = "--bluetooth" in sys.argv
+    wireless = "--wifi" in sys.argv
+    path = None if bluetooth else find_n10(wireless)
+    print("正在打开 Windows 里的汉王手写面板…",flush=True)
+    with windows_session(report) as client:
+        if bluetooth:
+            from hanvon_bluetooth import start
+            print("正在连接汉王蓝牙手写…",flush=True)
+            process = start(ADB,force_setup="--setup" in sys.argv)
+        else:
+            process = sp.Popen(path,stdout=sp.PIPE,text=True,bufsize=1)
+        link = "蓝牙" if bluetooth else ("Wi-Fi" if wireless else "USB")
+        print(f"汉王 {link} 已就绪。请在 Windows 控制面板启用后，到目标应用选择绘图工具。",flush=True)
+        import threading
+        def monitor():
+            try: client.recv(1)
+            except OSError: pass
+            if process.poll() is None: process.terminate()
+        threading.Thread(target=monitor,daemon=True).start()
+        try:
+            if bluetooth:
+                read_bluetooth(process,client,report)
+            else:
+                read_pen(process,client,report,wireless)
+        except (BrokenPipeError, ConnectionResetError, RuntimeError) as err:
+            if process.poll() is None or process.returncode != -signal.SIGTERM:
+                raise err
+        finally:
+            if process.poll() is None: process.terminate()
 
 if __name__ == "__main__":
     try:
