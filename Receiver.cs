@@ -93,6 +93,8 @@ namespace HanvonInk {
       readonly object settings=new object();
       readonly Label status=new Label(), bounds=new Label();
       readonly Button toggle=new Button();
+      readonly Button settingsButton=new Button();
+      TableLayoutPanel details;
       IntPtr device;
       long lastInjection;
       int recovered;
@@ -114,49 +116,72 @@ namespace HanvonInk {
 
       public Panel(string host,int port,string token,bool verify,bool automatic) {
         this.host=host; this.port=port; this.token=token; this.verify=verify; this.automatic=automatic;
-        Text="汉王 N10 → Windows 手写"; AutoScaleMode=AutoScaleMode.Font;
+        Text="汉王手写";
+        Font=new Font("Microsoft YaHei UI",11f);
+        AutoScaleMode=AutoScaleMode.Font;
+        AutoSize=true; AutoSizeMode=AutoSizeMode.GrowAndShrink;
         StartPosition=FormStartPosition.CenterScreen;
-        ClientSize=new Size(500,344); FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
+        FormBorderStyle=FormBorderStyle.FixedDialog; MaximizeBox=false;
         if(automatic) WindowState=FormWindowState.Minimized;
         desktop=ScreenBounds(); area=DefaultArea(); LoadSettings();
-        var blurb=new Label { Left=15,Top=15,Width=470,Height=47,
-          Text="默认：汉王顺时针横放（原来的顶边朝右），四角对应。\r\n编辑时，用两个定位键对准幻灯片、文档或画布。" };
-        Controls.Add(blurb);
-        Button a=new Button { Left=15,Top=66,Width=140,Height=32,Text="定位左上角（3 秒）" };
-        Button b=new Button { Left=166,Top=66,Width=140,Height=32,Text="定位右下角（3 秒）" };
-        Button reset=new Button { Left=318,Top=66,Width=163,Height=32,Text="恢复 16:9 放映区域" };
+
+        var layout=Column();
+        int contentWidth=TextRenderer.MeasureText("手写已启用。请在目标应用中选好画笔。",Font).Width+36;
+        layout.MinimumSize=new Size(contentWidth+36,0);
+        layout.Padding=new Padding(18);
+        Controls.Add(layout);
+
+        status.AutoSize=true; status.MaximumSize=new Size(contentWidth,0);
+        status.Text="正在连接汉王…";
+        AddRow(layout,status,14);
+        SetButton(toggle,"启用手写"); toggle.Enabled=false;
+        toggle.Click+=(s,e)=>Toggle(true);
+        SetButton(settingsButton,"设置");
+        settingsButton.Click+=(s,e)=>SetSettingsExpanded(!details.Visible);
+        AddRow(layout,Buttons(toggle,settingsButton),0);
+
+        details=Column(); details.Visible=false;
+        details.Padding=new Padding(0,20,0,0);
+        AddRow(layout,details,0);
+
+        AddRow(details,Heading("书写区域"),8);
+        Button a=new Button(), b=new Button(), reset=new Button();
+        SetButton(a,"定位左上角"); SetButton(b,"定位右下角"); SetButton(reset,"恢复默认");
         a.Click+=(s,e)=>StartCapture(true); b.Click+=(s,e)=>StartCapture(false);
         reset.Click+=(s,e)=>{ lock(settings){ area=DefaultArea(); corner=null; } ShowArea(); SaveSettings(); };
-        Controls.AddRange(new Control[]{a,b,reset});
-        var direction=new ComboBox { Left=15,Top=113,Width=180,DropDownStyle=ComboBoxStyle.DropDownList };
-        direction.Items.AddRange(new object[]{"竖放 N10","顺时针横放 N10","逆时针横放 N10"});
+        AddRow(details,Buttons(a,b,reset),8);
+        bounds.AutoSize=true; bounds.MaximumSize=new Size(contentWidth,0);
+        ShowArea(); AddRow(details,bounds,12);
+
+        var direction=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList };
+        direction.Items.AddRange(new object[]{"竖放","顺时针横放","逆时针横放"});
         direction.SelectedIndex=rotation;
         direction.SelectedIndexChanged+=(s,e)=>{lock(settings) rotation=direction.SelectedIndex; SaveSettings();};
-        var shape=new CheckBox { Left=213,Top=112,Width=265,Height=26,Text="保持字形比例（只写中央区域）",Checked=preserve };
+        AddRow(details,FieldRow("汉王方向",direction),6);
+        var shape=new CheckBox { AutoSize=true,Text="保持字形比例",Checked=preserve };
         shape.CheckedChanged+=(s,e)=>{lock(settings) preserve=shape.Checked; SaveSettings();};
-        Controls.AddRange(new Control[]{direction,shape});
-        Controls.Add(new Label {Left=15,Top=150,Width=65,Height=22,Text="笔尖设置"});
-        var boost=new ComboBox { Left=85,Top=144,Width=270,DropDownStyle=ComboBoxStyle.DropDownList };
+        AddRow(details,shape,16);
+
+        AddRow(details,Heading("笔尖与笔尾"),8);
+        var boost=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList };
         boost.Items.AddRange(new object[]{"原始压感","高灵敏（保留压感）","高灵敏（固定线宽）"});
         boost.SelectedIndex=inkMode;
         boost.SelectedIndexChanged+=(s,e)=>{inkMode=boost.SelectedIndex; SaveSettings();};
-        Controls.Add(boost);
-        var eraserBoost=new CheckBox {Left=15,Top=174,Width=466,Height=25,Text="笔尾轻擦增强",Checked=sensitiveEraser};
+        AddRow(details,FieldRow("笔尖灵敏度",boost),6);
+        var eraserBoost=new CheckBox {AutoSize=true,Text="笔尾轻擦增强",Checked=sensitiveEraser};
         eraserBoost.CheckedChanged+=(s,e)=>{sensitiveEraser=eraserBoost.Checked; SaveSettings();};
-        Controls.Add(eraserBoost);
-        Controls.Add(new Label {Left=15,Top=207,Width=72,Height=22,Text="适用应用"});
-        var scopes=new ComboBox {Left=85,Top=201,Width=396,DropDownStyle=ComboBoxStyle.DropDownList};
-        scopes.Items.AddRange(new object[]{"仅 PowerPoint","Office（PowerPoint、Word、OneNote、Excel）","所有 Windows 前台应用"});
+        AddRow(details,eraserBoost,16);
+
+        var scopes=new ComboBox { DropDownStyle=ComboBoxStyle.DropDownList };
+        scopes.Items.AddRange(new object[]{"仅 PowerPoint","Office（含 Word）","所有前台应用"});
         scopes.SelectedIndex=appScope;
         scopes.SelectedIndexChanged+=(s,e)=>{if(enabled)Toggle(); appScope=scopes.SelectedIndex; SaveSettings();};
-        Controls.Add(scopes);
-        bounds.SetBounds(15,239,470,25); Controls.Add(bounds); ShowArea();
-        status.SetBounds(15,312,470,25); status.Text="正在连接汉王…"; Controls.Add(status);
-        toggle.SetBounds(15,271,285,32); toggle.Text="启用手写"; toggle.Enabled=false;
-        toggle.Click+=(s,e)=>Toggle(true); Controls.Add(toggle);
+        AddRow(details,FieldRow("适用应用",scopes),12);
+        AddRow(details,new Label {AutoSize=true,Text="Ctrl + Shift + F10  启用或暂停"},0);
         if(verify) {
-          var test=new Button { Left=310,Top=271,Width=171,Height=32,Text="Windows 笔输入检测" };
-          test.Click+=(s,e)=>Probe(); Controls.Add(test);
+          var test=new Button(); SetButton(test,"笔输入检测");
+          test.Click+=(s,e)=>Probe();
+          AddRow(details,test,0); test.Margin=new Padding(0,12,0,0);
         }
         capture=new System.Windows.Forms.Timer { Interval=1000 };
         capture.Tick+=(s,e)=> {
@@ -176,6 +201,54 @@ namespace HanvonInk {
           if(worker!=null) worker.Join(650);
           for(int i=1;i<=3;i++) UnregisterHotKey(Handle,i);
         };
+      }
+      static TableLayoutPanel Column() {
+        return new TableLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
+          ColumnCount=1,RowCount=0,Margin=Padding.Empty};
+      }
+      static void AddRow(TableLayoutPanel column,Control control,int spaceAfter) {
+        int row=column.RowCount++;
+        column.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        control.Margin=new Padding(0,0,0,spaceAfter);
+        column.Controls.Add(control,0,row);
+      }
+      static void SetButton(Button button,string title) {
+        button.Text=title; button.AutoSize=true; button.AutoSizeMode=AutoSizeMode.GrowAndShrink;
+        button.Padding=new Padding(10,4,10,4); button.MinimumSize=new Size(100,34);
+      }
+      static Control Buttons(params Button[] buttons) {
+        var row=new FlowLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,WrapContents=false};
+        foreach(Button button in buttons) {
+          button.Margin=new Padding(0,0,8,0); row.Controls.Add(button);
+        }
+        return row;
+      }
+      Label Heading(string title) {
+        return new Label {Text=title,AutoSize=true,Font=new Font(Font,FontStyle.Bold)};
+      }
+      Control FieldRow(string title,ComboBox field) {
+        var row=new TableLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,
+          ColumnCount=2,RowCount=1,Font=Font};
+        field.Font=Font;
+        int labelWidth=TextRenderer.MeasureText("笔尖灵敏度",Font).Width+14;
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,labelWidth));
+        row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        row.RowStyles.Add(new RowStyle(SizeType.Absolute,field.PreferredHeight+4));
+        row.Controls.Add(new Label {AutoSize=true,Text=title,Anchor=AnchorStyles.Left,Margin=Padding.Empty},0,0);
+        field.Width=TextRenderer.MeasureText("高灵敏（固定线宽）",Font).Width+45;
+        field.Anchor=AnchorStyles.Left; field.Margin=Padding.Empty;
+        row.Controls.Add(field,1,0);
+        return row;
+      }
+      void SetSettingsExpanded(bool expanded) {
+        details.Visible=expanded;
+        settingsButton.Text=expanded?"收起设置":"设置";
+        PerformLayout();
+        if(expanded && WindowState==FormWindowState.Normal) {
+          Rectangle work=Screen.FromControl(this).WorkingArea;
+          Location=new Point(Clip(Left,work.Left,Math.Max(work.Left,work.Right-Width)),
+                             Clip(Top,work.Top,Math.Max(work.Top,work.Bottom-Height)));
+        }
       }
       void LoadSettings() {
         try {
@@ -226,8 +299,8 @@ namespace HanvonInk {
       void Toggle(bool focusPpt=false) {
         if(!toggle.Enabled) return;
         enabled=!enabled;
-        toggle.Text=enabled ? "暂停手写（Ctrl + Shift + F10）" : "启用手写";
-        status.Text=enabled ? "已启用：切到目标应用，选它的笔或绘图工具。" : "已暂停。";
+        toggle.Text=enabled ? "暂停手写" : "启用手写";
+        status.Text=enabled ? "手写已启用。请在目标应用中选好画笔。" : "已暂停。";
         if(enabled && focusPpt) Note(delegate {
           if(enabled && FocusTarget()) status.Text="已启用，已返回目标应用。";
         });
@@ -272,7 +345,7 @@ namespace HanvonInk {
         restoreAfterCapture=automatic && (enabled || restoreAfterCapture);
         if(enabled) Toggle();
         first=p; wait=3;
-        status.Text="把鼠标移到书写区域的角点，剩余 3 秒"; capture.Start();
+        status.Text=p?"3 秒内将鼠标移到左上角。":"3 秒内将鼠标移到右下角。"; capture.Start();
       }
       void CaptureCorner(bool left) {
         Point cursor=Cursor.Position;
@@ -285,7 +358,7 @@ namespace HanvonInk {
         }
         ShowArea(); SaveSettings();
         if(restoreAfterCapture && toggle.Enabled && !closing) {
-          enabled=true; toggle.Text="暂停手写（Ctrl + Shift + F10）";
+          enabled=true; toggle.Text="暂停手写";
         }
         restoreAfterCapture=false;
       }
@@ -446,9 +519,9 @@ namespace HanvonInk {
             Note(delegate {
               toggle.Enabled=true;
               if(automatic) {
-                toggle.Text="暂停手写（Ctrl + Shift + F10）";
-                status.Text="已从 Mac 启用。请在目标应用中选好画笔。";
-              } else status.Text="汉王已连接，手写暂未启用。";
+                toggle.Text="暂停手写";
+                status.Text="手写已启用。请在目标应用中选好画笔。";
+              } else status.Text="汉王已连接。点「启用手写」开始。";
             });
             byte[] frame=new byte[7];
             while(!closing) {
