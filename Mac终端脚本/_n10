@@ -1,0 +1,45 @@
+#compdef n10 n10-shot n10-copy n10-ink n10-status
+
+local cmd="${words[1]:t}" action
+local -a commands
+if [[ $cmd == n10 ]]; then
+  if (( CURRENT == 2 )) && [[ $PREFIX != -* ]]; then
+    commands=(
+      'shot:截屏并保存'
+      'copy:截屏并复制到剪贴板'
+      'status:查看连接状态'
+      'ink:启动 Windows 或 Mac 手写'
+      'help:查看用法'
+    )
+    _describe '汉王命令' commands
+    return
+  fi
+  action="${words[2]}"
+  case "$action" in
+    shot|copy|ink|status|help)
+      shift words
+      (( CURRENT-- ))
+      ;;
+    *) action=shot ;;
+  esac
+else
+  action="${cmd#n10-}"
+fi
+
+case "$action" in
+  shot|copy)
+    _arguments \
+      '(-h --help)'{-h,--help}'[查看用法]' \
+      '--dir=[保存截图的目录]:目录:_directories' \
+      '--show[截屏后在 Finder 中指向新文件]' \
+      '--clipboard[把截图复制到剪贴板]'
+    ;;
+  ink)
+    _arguments \
+      '(-h --help)'{-h,--help}'[查看用法]' \
+      '1:连接方式:(wifi usb bt mac)'
+    ;;
+  status|help)
+    return 0
+    ;;
+esac

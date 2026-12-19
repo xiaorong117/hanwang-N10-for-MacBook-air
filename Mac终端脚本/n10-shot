@@ -1,0 +1,4 @@
+#!/bin/zsh
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PYTHONDONTWRITEBYTECODE=1
+exec python3 "${0:A:h:h}/hanvon_wifi_screenshot.py" "$@"

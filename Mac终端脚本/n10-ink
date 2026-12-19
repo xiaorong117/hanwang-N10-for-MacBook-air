@@ -1,0 +1,19 @@
+#!/bin/zsh
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PYTHONDONTWRITEBYTECODE=1
+root="${0:A:h:h}"
+mode="${1:-wifi}"
+if (( $# )); then shift; fi
+case "$mode" in
+  wifi)       exec python3 "$root/bridge.py" --wifi "$@" ;;
+  mac)        exec python3 "$root/mac_ink_bridge.py" "$@" ;;
+  usb)        exec python3 "$root/bridge.py" "$@" ;;
+  bt|bluetooth) exec python3 "$root/bridge.py" --bluetooth "$@" ;;
+  -h|--help)
+    printf '用法：n10-ink [wifi|usb|bt|mac]\n省略连接方式时使用 Windows Wi-Fi；mac 启动 Mac 原生手写。\n'
+    ;;
+  *)
+    printf '连接方式应为 wifi、usb、bt 或 mac。运行 n10-ink --help 查看用法。\n' >&2
+    exit 2
+    ;;
+esac

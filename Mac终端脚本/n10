@@ -1,0 +1,30 @@
+#!/bin/zsh
+scripts="${0:A:h}"
+case "${1:-}" in
+  ""|shot)
+    if (( $# )); then shift; fi
+    exec "$scripts/n10-shot" "$@"
+    ;;
+  copy|status|ink)
+    action="$1"
+    shift
+    exec "$scripts/n10-$action" "$@"
+    ;;
+  help|-h|--help)
+    cat <<'HELP'
+n10 [命令] [选项]
+  n10                  用 Wi-Fi 截屏，保存到桌面「汉王截屏」
+  n10 shot --show      截屏并在 Finder 中指向新文件
+  n10 copy             截屏并复制到 Mac 剪贴板
+  n10 status           查看汉王的 Wi-Fi 和 USB 连接
+  n10 ink [wifi|usb|bt|mac] 启动 Windows 或 Mac 手写
+HELP
+    ;;
+  --dir|--dir=*|--show|--clipboard)
+    exec "$scripts/n10-shot" "$@"
+    ;;
+  *)
+    printf '未知命令：%s。运行 n10 --help 查看用法。\n' "$1" >&2
+    exit 2
+    ;;
+esac

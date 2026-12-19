@@ -1,0 +1,17 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.n10-*-build.*/
+*.app/
+*.apk
+*.idsig
+*.dex
+*.class
+*.jks
+*.keystore
+*.pem
+*.key
+.env*
+/蓝牙组件/BluetoothHost
+/试笔页.pptx

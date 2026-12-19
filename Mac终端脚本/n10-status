@@ -1,0 +1,26 @@
+#!/bin/zsh
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PYTHONDONTWRITEBYTECODE=1
+exec python3 - "${0:A:h:h}" <<'PY'
+import shutil
+import sys
+import subprocess
+sys.path.insert(0,sys.argv[1])
+from hanvon_wifi import rows,identity
+
+adb=shutil.which("adb")
+if not adb:
+    raise SystemExit("Mac 上找不到 Android 平台工具（adb）。")
+try:
+    modes=set()
+    for target,usb in rows(adb):
+        if usb or ":" in target or "._adb-tls-connect._tcp" in target:
+            if identity(adb,target):
+                modes.add("USB" if usb else "Wi-Fi")
+except (OSError,subprocess.TimeoutExpired):
+    raise SystemExit("未能读取汉王连接状态，请稍后重试。")
+if not modes:
+    raise SystemExit("未检测到已授权的汉王连接。请检查 USB，或检查无线调试和网络。")
+for mode in ("Wi-Fi","USB"):
+    print(f"汉王 {mode}：{'已连接' if mode in modes else '未连接'}")
+PY
